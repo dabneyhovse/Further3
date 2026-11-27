@@ -34,7 +34,7 @@ def _gadt_eq(self, other):
         if HACKY_DEBUG_FLAG:
             print(f"Not the same type: {self.__origin__} vs {type(other)}")
         return False
-    if self.__construction_data__ is not other.__construction_data__:
+    if self.__construction_data__ != other.__construction_data__:
         if HACKY_DEBUG_FLAG:
             print(f"Construction data mismatch: {self.__construction_data__} vs {other.__construction_data__}")
         return False
