@@ -30,7 +30,8 @@ def _gadt_eq(self, other):
         print(f"Origin: {self.__origin__} vs {getattr(other, '__origin__', None)}")
         print(f"issubclass(type(other), self.__origin__): {issubclass(type(other), self.__origin__)}")
         print(f"issubclass(type(self), other.__origin__): {issubclass(type(self), other.__origin__)}")
-    if not issubclass(type(other), self.__origin__):
+    # if not issubclass(type(other), self.__origin__):
+    if self.__origin__ not in getattr(type(other), "__mro__", ()):
         if HACKY_DEBUG_FLAG:
             print(f"Not the same type: {self.__origin__} vs {type(other)}")
         return False
