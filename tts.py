@@ -1,5 +1,4 @@
-"""Text-to-speech via espeak-ng (a robotic formant synthesiser). Requires the ``espeak-ng`` program to be installed
-(``sudo apt install espeak-ng``)."""
+
 from asyncio import create_subprocess_exec, wait_for
 from asyncio.subprocess import DEVNULL, PIPE
 from pathlib import Path
@@ -19,7 +18,7 @@ async def synthesize(text: str, output_path: Path) -> None:
             "-v", Settings.tts_voice,
             "-s", str(Settings.tts_speed),
             "-w", str(output_path),
-            "--", text,  # "--" stops text starting with "-" from being read as an option
+            "--", text,
             stdin=DEVNULL, stdout=DEVNULL, stderr=PIPE,
         )
     except OSError as e:

@@ -35,9 +35,9 @@ class Settings:
     # Hampter
     hampter_path: str | None = "audio_files/hampter.wav"
 
-    # Text-to-speech (espeak-ng), used by /tts
-    tts_voice: str = "en-us"  # See `espeak-ng --voices`; variants like "en-us+m3" or "en-us+f2" change the character
-    tts_speed: int = 150  # Words per minute (espeak-ng's default is 175)
+    # Text-to-speech (espeak-ng)
+    tts_voice: str = "en-us"
+    tts_speed: int = 175
     tts_max_characters: int = 300
     tts_timeout: float = 30
 

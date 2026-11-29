@@ -181,9 +181,6 @@ class AudioQueue(Iterable[AudioQueueElement]):
 
     async def play_clip(self, path: PathLike | str) -> bool:
         """Play a short audio file on its own player, independently of the song queue.
-
-        Clips are played one at a time and never during quiet hours, with no exceptions: a clip that is still
-        playing when quiet hours begin is cut off. Returns False if the clip was skipped because of quiet hours.
         """
         async with self._clip_lock:
             if is_quiet_hours():
