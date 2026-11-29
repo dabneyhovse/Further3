@@ -5,7 +5,6 @@ sensitive/*
 
 store/*
 downloads/*
-voices/*
 
 *.py[cod]
 __pycache__

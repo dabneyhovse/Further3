@@ -344,47 +344,41 @@ async def hampter(context: UpdateHandlerContext):
     await query_message.set_reaction("👍")
 
 
-def register_tts_voice(voice: str) -> None:
-    command: str = tts.command_name(voice)
+@bot_config.add_command_handler(
+    ["tts"],
+    filters=~filters.UpdateType.EDITED_MESSAGE,
+    has_args=True,
+    permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+)
+async def speak(context: UpdateHandlerContext):
+    """Speak the given text aloud in a robotic voice
+    Not available during quiet hours.
+    Usage: <code>/tts text to say</code>
+    """
+    query_message: Message = context.message
+    text: str = " ".join(context.args).strip()
 
-    async def speak(context: UpdateHandlerContext):
-        query_message: Message = context.message
-        text: str = " ".join(context.args).strip()
+    if not text:
+        await query_message.set_reaction(opinions.lol_emoji())
+        return
+    if len(text) > Settings.tts_max_characters:
+        await context.send_message(
+            f"Text is too long ({len(text)} characters, max. {Settings.tts_max_characters})",
+            reply_to_message_id=query_message.message_id)
+        return
+    if is_quiet_hours():
+        await query_message.set_reaction("🙊")
+        return
 
-        if not text:
-            await query_message.set_reaction(opinions.lol_emoji())
-            return
-        if len(text) > Settings.tts_max_characters:
-            await context.send_message(
-                f"Text is too long ({len(text)} characters, max. {Settings.tts_max_characters})",
-                reply_to_message_id=query_message.message_id)
-            return
-        if is_quiet_hours():
-            await query_message.set_reaction("🙊")
-            return
-
-        try:
-            with TemporaryDirectory() as directory:
-                clip: Path = Path(directory) / "speech.wav"
-                await tts.synthesize(voice, text, clip)
-                await query_message.set_reaction("👍")
-                await context.run_data.queue.play_clip(clip)
-        except tts.TTSError as e:
-            print(f"TTS failed for voice {voice}: {e}", file=stderr)
-            await query_message.set_reaction("🙉")
-
-    speak.__name__ = command
-    speak.__doc__ = f"Speak the given text aloud using the {voice} voice\nUsage: <code>/{command} text to say</code>"
-    bot_config.add_command_handler(
-        [command],
-        filters=~filters.UpdateType.EDITED_MESSAGE,
-        has_args=True,
-        permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
-    )(speak)
-
-
-for _voice in Settings.tts_voices:
-    register_tts_voice(_voice)
+    try:
+        with TemporaryDirectory() as directory:
+            clip: Path = Path(directory) / "speech.wav"
+            await tts.synthesize(text, clip)
+            await query_message.set_reaction("👍")
+            await context.run_data.queue.play_clip(clip)
+    except tts.TTSError as e:
+        print(f"TTS failed: {e}", file=stderr)
+        await query_message.set_reaction("🙉")
 
 
 @bot_config.add_callback_query_handler(...)

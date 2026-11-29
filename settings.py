@@ -35,9 +35,9 @@ class Settings:
     # Hampter
     hampter_path: str | None = "audio_files/hampter.wav"
 
-    # Text-to-speech (Piper). Each voice becomes a command named after the voice (en_US-lessac-medium -> /lessac).
-    tts_voices: list[str] = ["en_US-lessac-medium"]
-    tts_data_dir: str = "voices"
+    # Text-to-speech (espeak-ng), used by /tts
+    tts_voice: str = "en-us"  # See `espeak-ng --voices`; variants like "en-us+m3" or "en-us+f2" change the character
+    tts_speed: int = 150  # Words per minute (espeak-ng's default is 175)
     tts_max_characters: int = 300
     tts_timeout: float = 30
 
