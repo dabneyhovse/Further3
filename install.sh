@@ -14,7 +14,11 @@ source ./.venv/bin/activate
 pip install --upgrade pip
 pip install --upgrade certifi
 pip install --upgrade yt_dlp
-pip install "python-telegram-bot[all]" python-vlc validators
+pip install "python-telegram-bot[all]" python-vlc validators piper-tts
+
+echo "Downloading text-to-speech voices (see Settings.tts_voices)."
+mkdir -p voices
+python -m piper.download_voices en_US-lessac-medium --data-dir voices
 
 if { command -v brew 2>&1; } > /dev/null
 then

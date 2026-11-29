@@ -1,5 +1,5 @@
 import traceback
-from asyncio import sleep, get_event_loop, Future, CancelledError, Task, TaskGroup, to_thread
+from asyncio import sleep, get_event_loop, Future, CancelledError, Task, TaskGroup, to_thread, Lock
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from enum import Enum
@@ -122,6 +122,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
         self.queue = AsyncQueue()
         self.instance = Instance()
         self.player = self.instance.media_player_new()
+        self._clip_lock = Lock()
         get_event_loop().create_task(self.play_queue())
 
     async def add(self, element: AudioQueueElement):
@@ -178,27 +179,39 @@ class AudioQueue(Iterable[AudioQueueElement]):
     #
     #     await element.finish()
 
+    async def play_clip(self, path: PathLike | str) -> bool:
+        """Play a short audio file on its own player, independently of the song queue.
+
+        Clips are played one at a time and never during quiet hours, with no exceptions: a clip that is still
+        playing when quiet hours begin is cut off. Returns False if the clip was skipped because of quiet hours.
+        """
+        async with self._clip_lock:
+            if is_quiet_hours():
+                return False
+
+            instance: Instance = Instance()
+            player: MediaPlayer = instance.media_player_new()
+
+            player.audio_set_volume(self.player.audio_get_volume())
+
+            player.set_rate(1)
+
+            media: Media = instance.media_new_path(str(path))
+            player.set_media(media)
+
+            player.play()
+
+            try:
+                while player.get_state() not in (VLCState.Ended, VLCState.Stopped, VLCState.Error) \
+                        and not is_quiet_hours():
+                    await sleep(Settings.async_sleep_refresh_rate)
+            finally:
+                if player.get_state() not in (VLCState.Ended, VLCState.Stopped):
+                    player.stop()
+            return True
+
     async def hampter(self) -> None:
-        if is_quiet_hours():
-            return
-
-        instance: Instance = Instance()
-        player: MediaPlayer = instance.media_player_new()
-
-        player.audio_set_volume(self.player.audio_get_volume())
-
-        player.set_rate(1)
-
-        media: Media = instance.media_new_path(Settings.hampter_path)
-        player.set_media(media)
-
-        player.play()
-
-        while player.get_state() not in (VLCState.Ended, VLCState.Stopped) and not is_quiet_hours():
-            await sleep(Settings.async_sleep_refresh_rate)
-
-        if player.get_state() not in (VLCState.Ended, VLCState.Stopped):
-            player.stop()
+        await self.play_clip(Settings.hampter_path)
 
     async def play_queue(self) -> None:
         async with self.queue.async_iter() as async_iterator:

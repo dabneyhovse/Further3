@@ -35,6 +35,12 @@ class Settings:
     # Hampter
     hampter_path: str | None = "audio_files/hampter.wav"
 
+    # Text-to-speech (Piper). Each voice becomes a command named after the voice (en_US-lessac-medium -> /lessac).
+    tts_voices: list[str] = ["en_US-lessac-medium"]
+    tts_data_dir: str = "voices"
+    tts_max_characters: int = 300
+    tts_timeout: float = 30
+
     # Amogus
     amogus_ban_id: int
 
