@@ -12,6 +12,9 @@ class AudioSource(ABC):
     @abstractmethod
     async def download(self, resource: ResourceHandler.Resource) -> Path: ...
 
+    def cancel(self) -> None:
+        """Stop a download in progress, as far as possible. Called when the song is skipped."""
+
     @property
     @abstractmethod
     def title(self) -> str: ...

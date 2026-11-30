@@ -73,6 +73,7 @@ class AudioQueueElement:
         if not self.active:
             download_task = await self.download_task
             download_task.cancel()
+        self.audio_source.cancel()
         self.resource.close()
         await self.set_message(f"Skipped by {username}", skippable=False)
 
@@ -279,7 +280,8 @@ class AudioQueue(Iterable[AudioQueueElement]):
         async with TaskGroup() as skip_tasks:
             for element in self.queue.reverse_destructive_iter:
                 skip_tasks.create_task(element.skip(username))
-            skip_tasks.create_task(self.current.skip(username))
+            if self.current is not None:
+                skip_tasks.create_task(self.current.skip(username))
 
     async def skip_specific(self, username: str, element_id: int) -> bool:
         if self.current is not None and self.current.element_id == element_id:

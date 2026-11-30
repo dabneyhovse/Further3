@@ -5,11 +5,13 @@ from asyncio import to_thread, Future
 from datetime import timedelta
 from pathlib import Path
 from sys import stderr
+from threading import Event
 
 from typing import Callable, Any
 
 import validators
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadCancelled
 
 from async_queue import AsyncQueue
 from audio_sources import AudioSource
@@ -47,6 +49,7 @@ class YtDLPAudioSource(AudioSource):
 
     def __init__(self, query: Query):
         self.output_path = Future()
+        self._cancelled = Event()
 
         ydl_opts = {
             # "extract_flat": "in_playlist",
@@ -61,9 +64,13 @@ class YtDLPAudioSource(AudioSource):
                     # TODO: Complain if nothing is found (extract_info()["entries"] is empty)
                     self.metadata = ydl.extract_info(f"ytsearch:{search_query}", download=False)["entries"][0]
 
+    def cancel(self) -> None:
+        # Cancelling the asyncio task does not stop the download thread, so ask it to stop itself
+        self._cancelled.set()
+
     async def download(self, resource: ResourceHandler.Resource) -> Path:
         # download_queue: AsyncQueue =
-        result = await to_thread(self._download_thread, self.metadata, self.url, resource)
+        result = await to_thread(self._download_thread, self.metadata, self.url, resource, self._cancelled)
         return result
 
     @staticmethod
@@ -72,7 +79,12 @@ class YtDLPAudioSource(AudioSource):
         pass  # TODO
 
     @staticmethod
-    def _download_thread(metadata: dict[str, Any], url: str, resource: ResourceHandler.Resource) -> Path:
+    def _download_thread(metadata: dict[str, Any], url: str, resource: ResourceHandler.Resource,
+                         cancelled: Event) -> Path:
+        def raise_if_cancelled(_update) -> None:
+            if cancelled.is_set():
+                raise DownloadCancelled("Download skipped")
+
         ydl_opts = {
             "format": "m4a/bestaudio/best",
             "outtmpl": str(resource.path / "%(uploader)s_%(title)s.%(ext)s"),
@@ -82,7 +94,8 @@ class YtDLPAudioSource(AudioSource):
                 "key": "FFmpegExtractAudio",
                 # "preferredcodec": "m4a",
             }],
-            "progress_hooks": [YtDLPAudioSource._download_progress_callback]
+            "progress_hooks": [YtDLPAudioSource._download_progress_callback, raise_if_cancelled],
+            "postprocessor_hooks": [raise_if_cancelled]
         }
 
         with YoutubeDL(ydl_opts) as ydl:
