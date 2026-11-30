@@ -38,7 +38,7 @@ class Settings:
     # Text-to-speech (espeak-ng)
     tts_voice: str = "en-us"
     tts_speed: int = 175
-    tts_max_characters: int = 300
+    tts_max_characters: int = 1984
     tts_timeout: float = 30
 
     # Amogus
