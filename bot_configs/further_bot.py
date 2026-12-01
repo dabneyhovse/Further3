@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from asyncio import Future
+from asyncio import Future, create_task
 from datetime import timedelta, datetime
 from math import log
 from pathlib import Path
@@ -14,6 +14,7 @@ from telegram.ext import filters
 
 import debugging
 import opinions
+import quake_watch
 import tts
 from audio_processing import AudioProcessingSettings
 from audio_queue import AudioQueue, AudioQueueElement
@@ -45,8 +46,24 @@ async def post_init(context: ApplicationHandlerContext):
     context.run_data.queue = AudioQueue()
     await context.run_data.queue.set_clamped_digital_volume(context.bot_data.digital_volume)
 
+    if Settings.quake_watch_enabled:
+        context.run_data.quake_watch_task = create_task(
+            quake_watch.watch(lambda alert: announce_earthquake(context.run_data.queue, alert)))
+
     debugging.listen()
     await bot_config.start_connection_listener()
+
+
+async def announce_earthquake(queue: AudioQueue, alert: quake_watch.PhoneNotification) -> None:
+    """Say an earthquake alert aloud. Like every clip, this is silent during quiet hours."""
+    print(f"Earthquake alert: {alert.title}: {alert.text}", file=stderr)
+    if is_quiet_hours():
+        return
+    message: str = f"{alert.title}. {alert.text}"[:Settings.tts_max_characters]
+    with TemporaryDirectory() as directory:
+        clip: Path = Path(directory) / "earthquake.wav"
+        await tts.synthesize(message, clip)
+        await queue.play_clip(clip)
 
 
 # def format_add_playlist_status(playlist: Playlist, user: User, postprocessing: AudioProcessingSettings,

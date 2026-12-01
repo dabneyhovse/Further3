@@ -41,6 +41,13 @@ class Settings:
     tts_max_characters: int = 1984
     tts_timeout: float = 30
 
+    # Earthquake alerts, read from the notifications of an Android phone over adb (see phone/README.md)
+    quake_watch_enabled: bool = False
+    quake_adb_path: str = "adb"
+    quake_adb_serial: str = "emulator-5554"
+    quake_packages: list[str] = ["com.google.android.gms"]  # Apps whose notifications count as alerts
+    quake_poll_seconds: float = 3
+
     # Amogus
     amogus_ban_id: int
 
