@@ -126,6 +126,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
         self.player = self.instance.media_player_new()
         self._clip_lock = Lock()
         self._delta_task: Task | None = None
+        self.on_delta_change: Callable[[bool], Coroutine[None, None, None]] | None = None
         get_event_loop().create_task(self.play_queue())
 
     async def add(self, element: AudioQueueElement):
@@ -182,11 +183,17 @@ class AudioQueue(Iterable[AudioQueueElement]):
     #
     #     await element.finish()
 
-    async def play_clip(self, path: PathLike | str) -> bool:
+    async def play_clip(self, path: PathLike | str, *, bypass_quiet_hours: bool = False) -> bool:
         """Play a short audio file on its own player, independently of the song queue.
+
+        Clips are played one at a time, and never while /delta is running. Unless ``bypass_quiet_hours`` is set, a clip
+        is not played during quiet hours (and is cut off if quiet hours begin). Returns False if it was not played.
         """
+        def blocked_by_quiet_hours() -> bool:
+            return is_quiet_hours() and not bypass_quiet_hours
+
         async with self._clip_lock:
-            if is_quiet_hours() or self.delta_active:
+            if blocked_by_quiet_hours() or self.delta_active:
                 return False
 
             instance: Instance = Instance()
@@ -203,7 +210,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
 
             try:
                 while player.get_state() not in (VLCState.Ended, VLCState.Stopped, VLCState.Error) \
-                        and not is_quiet_hours() and not self.delta_active:
+                        and not blocked_by_quiet_hours() and not self.delta_active:
                     await sleep(Settings.async_sleep_refresh_rate)
             finally:
                 if player.get_state() not in (VLCState.Ended, VLCState.Stopped):
@@ -307,6 +314,10 @@ class AudioQueue(Iterable[AudioQueueElement]):
             return  # The song queue stays frozen until /epsilon
         self.player.set_pause(False)
 
+    @staticmethod
+    def delta_blocked_by_quiet_hours() -> bool:
+        return is_quiet_hours() and not Settings.delta_ignores_quiet_hours
+
     @property
     def delta_active(self) -> bool:
         return self._delta_task is not None and not self._delta_task.done()
@@ -318,15 +329,25 @@ class AudioQueue(Iterable[AudioQueueElement]):
     async def start_delta(self, path: PathLike | str) -> bool:
         """Freeze the song queue and loop one song in front of everything (see Settings.delta_duration_seconds).
 
-        Returns False if /delta is already running or it is quiet hours.
+        Returns False if /delta is already running, or if it is quiet hours and Settings.delta_ignores_quiet_hours is off.
         """
-        if self.delta_active or is_quiet_hours():
+        if self.delta_active or self.delta_blocked_by_quiet_hours():
             return False
         was_playing: bool = self.player.get_state() in (VLCState.Playing, VLCState.Opening, VLCState.Buffering)
         if was_playing:
             self.player.set_pause(True)  # Stop the music immediately
         self._delta_task = create_task(self._run_delta(path, was_playing))
+        await self._notify_delta_change(True)
         return True
+
+    async def _notify_delta_change(self, active: bool) -> None:
+        if self.on_delta_change is None:
+            return
+        try:
+            await self.on_delta_change(active)
+        except Exception as e:
+            print("Caught exception while reporting a /delta change", file=stderr)
+            traceback.print_exception(type(e), e, e.__traceback__, file=stderr)
 
     async def end_delta(self) -> bool:
         """Stop /delta and let the song queue carry on where it was. Returns False if /delta was not running."""
@@ -346,7 +367,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
             player.set_rate(1)
             player.audio_set_volume(self.player.audio_get_volume())
             player.play()
-            while monotonic() < deadline and not is_quiet_hours():
+            while monotonic() < deadline and not self.delta_blocked_by_quiet_hours():
                 state: VLCState = player.get_state()
                 if state == VLCState.Error:
                     print("Caught VLC error during /delta", file=stderr)
@@ -361,6 +382,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
             player.release()
             instance.release()
             self._resume_main_player(resume_main_afterwards)
+            await self._notify_delta_change(False)
 
     async def set_digital_volume(self, volume: float) -> bool:
         absolute_volume: float = volume * Settings.hundred_percent_volume_value

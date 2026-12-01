@@ -11,14 +11,15 @@ from multiprocessing import Process, Pipe
 from multiprocessing.connection import Connection  # noqa
 from sys import stderr
 
-from telegram import Message, Bot, ChatFullInfo
+from telegram import Message, Bot, ChatFullInfo, Update
 from telegram.constants import ParseMode
-from telegram.ext import filters
+from telegram.ext import filters, ApplicationHandlerStop, ContextTypes
 
 from bot_communication import ConnectionListener, DownwardsCommunication, UpwardsCommunication
 from bot_config import BotConfig
 from debugging import intercept
 from handler_context import UpdateHandlerContext, ApplicationHandlerContext, HandlerContext
+from quiet_hours import is_quiet_hours
 from settings import Settings
 from tree_message import TreeMessage
 from user_selector import UserSelector, MembershipStatusFlag, ChatTypeFlag
@@ -37,6 +38,7 @@ async def post_init(context: ApplicationHandlerContext):
     context.run_data.defaults.further_process = None
     context.run_data.defaults.further_connection = None
     context.run_data.defaults.further_connection_listener = None
+    context.run_data.defaults.further_delta_started_at = None  # time.time() while /delta is running
     context.run_data.defaults.flood_control_completion_time = 0
     context.run_data.defaults.flood_control_message = None
 
@@ -181,12 +183,36 @@ async def further_bot_communications_handler(communication: UpwardsCommunication
                 create_task(clear_flood_control_message_callback())
             elif resume_time > bot_config.run_data.flood_control_completion_time:
                 bot_config.run_data.flood_control_completion_time = resume_time
+        case UpwardsCommunication.DeltaState(active):
+            bot_config.run_data.further_delta_started_at = time.time() if active else None
         case UpwardsCommunication.ThreadingFailedShutdown:
             await bot.send_message(
                 chat_id=Settings.registered_primary_chat_id,
                 text="Further Bot incomplete shutdown detected due to hanging threads. "
                      "Increased shutdown force recommended."
             )
+
+
+@bot_config.add_update_gate
+async def delta_gate(_update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
+    """While /delta is running in the Further bot, drop every update: no supervisor command works.
+
+    The lock is only trusted while the Further process is alive and for at most Settings.delta_duration_seconds
+    (and, if /delta may not run in quiet hours, never during them), so a crashed or hung Further bot cannot lock the
+    supervisor out for good.
+    """
+    try:
+        started_at: float | None = bot_config.run_data.further_delta_started_at
+        process = bot_config.run_data.further_process
+    except (AttributeError, KeyError):  # Not started yet
+        return
+    if started_at is None or process is None or not process.is_alive():
+        return
+    if time.time() >= started_at + Settings.delta_duration_seconds:
+        return
+    if is_quiet_hours() and not Settings.delta_ignores_quiet_hours:
+        return
+    raise ApplicationHandlerStop
 
 
 async def clear_flood_control_message_callback():
@@ -215,6 +241,7 @@ async def try_to_start_further(context: HandlerContext):
             context.run_data.further_process.close()
             context.run_data.further_connection.close()
 
+        context.run_data.further_delta_started_at = None  # A new process has not started /delta
         context.run_data.further_connection, further_side_connection = Pipe()
         context.run_data.further_process = Process(
             target=further_bot_target, args=(further_side_connection,),

@@ -40,10 +40,12 @@ class Settings:
     tts_speed: int = 175
     tts_max_characters: int = 1984
     tts_timeout: float = 30
+    tts_ignores_quiet_hours: bool = True  # /tts may play during quiet hours
 
     # /delta
     delta_path: str | None = "audio_files/delta.mp3"
     delta_duration_seconds: float = 36000  # 10 hours
+    delta_ignores_quiet_hours: bool = True  # /delta may play during quiet hours
 
     # Amogus
     amogus_ban_id: int

@@ -11,6 +11,7 @@ class UpwardsCommunication(metaclass=GADT):
     CleanShutdown: UpwardsCommunication
     ExceptionShutdown: Callable[[Exception], UpwardsCommunication]
     FloodControlIssues: Callable[[int], UpwardsCommunication]
+    DeltaState: Callable[[bool], UpwardsCommunication]  # Whether /delta is running
     ThreadingFailedShutdown: UpwardsCommunication
 
 

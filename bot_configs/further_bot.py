@@ -21,6 +21,7 @@ from audio_queue import AudioQueue, AudioQueueElement
 from audio_sources import AudioSource, yt_dlp_audio_source
 from audio_sources.telegram_file_audio_source import TelegramAudioSource
 from audio_sources.yt_dlp_audio_source import YtDLPAudioSource
+from bot_communication import UpwardsCommunication
 from bot_config import BotConfig
 from duration import Duration
 from handler_context import UpdateHandlerContext, ApplicationHandlerContext
@@ -44,6 +45,7 @@ bot_config = BotConfig(
 async def post_init(context: ApplicationHandlerContext):
     context.bot_data.defaults.digital_volume = 30.0
     context.run_data.queue = AudioQueue()
+    context.run_data.queue.on_delta_change = report_delta_state
     await context.run_data.queue.set_clamped_digital_volume(context.bot_data.digital_volume)
 
     debugging.listen()
@@ -353,7 +355,6 @@ async def hampter(context: UpdateHandlerContext):
 )
 async def speak(context: UpdateHandlerContext):
     """Speak the given text aloud in a robotic voice
-    Not available during quiet hours.
     Usage: <code>/tts text to say</code>
     """
     query_message: Message = context.message
@@ -367,7 +368,7 @@ async def speak(context: UpdateHandlerContext):
             f"Text is too long ({len(text)} characters, max. {Settings.tts_max_characters})",
             reply_to_message_id=query_message.message_id)
         return
-    if is_quiet_hours():
+    if is_quiet_hours() and not Settings.tts_ignores_quiet_hours:
         await query_message.set_reaction("🙊")
         return
 
@@ -376,7 +377,7 @@ async def speak(context: UpdateHandlerContext):
             clip: Path = Path(directory) / "speech.wav"
             await tts.synthesize(text, clip)
             await query_message.set_reaction("👍")
-            await context.run_data.queue.play_clip(clip)
+            await context.run_data.queue.play_clip(clip, bypass_quiet_hours=Settings.tts_ignores_quiet_hours)
     except tts.TTSError as e:
         print(f"TTS failed: {e}", file=stderr)
         await query_message.set_reaction("🙉")
@@ -412,7 +413,7 @@ async def delta(context: UpdateHandlerContext):
     """Wouldn't you like to know?
     """
     query_message: Message = context.message
-    if is_quiet_hours():
+    if context.run_data.queue.delta_blocked_by_quiet_hours():
         await query_message.set_reaction("🙊")
         return
     if not Path(Settings.delta_path).is_file():
