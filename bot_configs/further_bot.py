@@ -52,6 +52,12 @@ async def post_init(context: ApplicationHandlerContext):
     await bot_config.start_connection_listener()
 
 
+async def report_delta_state(active: bool) -> None:
+    """Tell the supervisor bot whether /delta is running, so that it can lock its commands too."""
+    if bot_config.connection_listener is not None:
+        await bot_config.connection_listener.send(UpwardsCommunication.DeltaState(active))
+
+
 # def format_add_playlist_status(playlist: Playlist, user: User, postprocessing: AudioProcessingSettings,
 #                                status: str) -> TreeMessage:
 #     return TreeMessage.Sequence([
