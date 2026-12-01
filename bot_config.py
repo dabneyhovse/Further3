@@ -7,10 +7,10 @@ from collections.abc import Collection, Callable
 from functools import wraps, cached_property
 from typing import Any
 
-from telegram import Message, User, Bot, Chat
+from telegram import Message, User, Bot, Chat, Update
 from telegram.constants import ParseMode
 from telegram.ext import MessageHandler, ApplicationBuilder, CommandHandler, BaseHandler, PicklePersistence, \
-    CallbackQueryHandler, Application
+    CallbackQueryHandler, Application, TypeHandler
 from telegram.ext.filters import BaseFilter
 
 from attr_dict import AttrDictView
@@ -95,6 +95,7 @@ class BotConfig:
         self.connection_listener: ConnectionListener | None = None
 
         self.handlers: list[BaseHandler] = []
+        self.gate_handlers: list[BaseHandler] = []
         self.post_init_handler = None
 
         self._run_data = dict()
@@ -138,6 +139,15 @@ class BotConfig:
 
         return f
 
+    def add_update_gate(self, f):
+        """Run ``f(update, context)`` on every update before any other handler.
+
+        ``f`` receives the plain python-telegram-bot arguments. Raise ``ApplicationHandlerStop`` in it to drop the
+        update, so that no other handler sees it.
+        """
+        self.gate_handlers.append(TypeHandler(Update, f, block=True))  # Must block, or the Stop is not honoured
+        return f
+
     @method_decorator(compose(arg_decorator, map_first_arg_decorator(map_all_args_decorator(UpdateHandlerContext))))
     def add_message_handler(self, f, message_filter: BaseFilter | None, blocking: bool = True):
         self.handlers.append(MessageHandler(message_filter, f, block=blocking))
@@ -162,6 +172,8 @@ class BotConfig:
             builder.persistence(PicklePersistence(filepath="store/further_persistence_store"))
         self.application = builder.build()
 
+        if self.gate_handlers:
+            self.application.add_handlers(self.gate_handlers, group=-1)  # Runs before the default group 0
         self.application.add_handlers(self.handlers)
 
         self.application.bot_config = self

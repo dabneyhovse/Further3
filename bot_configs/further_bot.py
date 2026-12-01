@@ -4,13 +4,14 @@ from asyncio import Future
 from datetime import timedelta, datetime
 from math import log
 from pathlib import Path
+import re
 from sys import stderr
 from tempfile import TemporaryDirectory
 from typing import cast
 
-from telegram import User, Message, CallbackQuery, ChatPermissions, Audio
+from telegram import User, Message, CallbackQuery, ChatPermissions, Audio, Update
 from telegram.constants import ParseMode
-from telegram.ext import filters
+from telegram.ext import filters, ApplicationHandlerStop, ContextTypes
 
 import debugging
 import opinions
@@ -379,6 +380,62 @@ async def speak(context: UpdateHandlerContext):
     except tts.TTSError as e:
         print(f"TTS failed: {e}", file=stderr)
         await query_message.set_reaction("🙉")
+
+
+_EPSILON_COMMAND = re.compile(r"^/epsilon(@\w+)?(\s|$)", re.IGNORECASE)
+
+
+@bot_config.add_update_gate
+async def delta_gate(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Wouldn't you like to know?"""
+    try:
+        delta_active: bool = bot_config.run_data.queue.delta_active
+    except (AttributeError, KeyError):  # Not started yet
+        return
+    if not delta_active:
+        return
+    message: Message | None = update.effective_message
+    if message is not None and _EPSILON_COMMAND.match(message.text or message.caption or ""):
+        return
+    if update.callback_query is not None:
+        await update.callback_query.answer()  # Only stops the button's loading spinner
+    raise ApplicationHandlerStop
+
+
+@bot_config.add_command_handler(
+    ["delta"],
+    filters=~filters.UpdateType.EDITED_MESSAGE,
+    has_args=False,
+    permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+)
+async def delta(context: UpdateHandlerContext):
+    """Wouldn't you like to know?
+    """
+    query_message: Message = context.message
+    if is_quiet_hours():
+        await query_message.set_reaction("🙊")
+        return
+    if not Path(Settings.delta_path).is_file():
+        print(f"/delta: {Settings.delta_path} does not exist", file=stderr)
+        await query_message.set_reaction("🙉")
+        return
+    started: bool = await context.run_data.queue.start_delta(Settings.delta_path)
+    await query_message.set_reaction("👍" if started else "🤷")
+
+
+@bot_config.add_command_handler(
+    ["epsilon"],
+    filters=~filters.UpdateType.EDITED_MESSAGE,
+    has_args=False,
+    permissions=UserSelector.And(
+        UserSelector.MembershipStatusIsIn(MembershipStatusFlag.OWNER | MembershipStatusFlag.ADMINISTRATOR),
+        UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+    )
+)
+async def epsilon(context: UpdateHandlerContext):
+    query_message: Message = context.message
+    stopped: bool = await context.run_data.queue.end_delta()
+    await query_message.set_reaction("👍" if stopped else "🤷")
 
 
 @bot_config.add_callback_query_handler(...)

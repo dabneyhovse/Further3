@@ -41,6 +41,10 @@ class Settings:
     tts_max_characters: int = 1984
     tts_timeout: float = 30
 
+    # /delta
+    delta_path: str | None = "audio_files/delta.mp3"
+    delta_duration_seconds: float = 36000  # 10 hours
+
     # Amogus
     amogus_ban_id: int
 

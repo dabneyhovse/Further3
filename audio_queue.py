@@ -1,11 +1,12 @@
 import traceback
-from asyncio import sleep, get_event_loop, Future, CancelledError, Task, TaskGroup, to_thread, Lock
+from asyncio import sleep, get_event_loop, Future, CancelledError, Task, TaskGroup, to_thread, Lock, create_task, wait
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from enum import Enum
 from os import PathLike
 from pathlib import Path
 from sys import stderr
+from time import monotonic
 
 from vlc import Instance, MediaPlayer, Media
 from vlc import State as VLCState
@@ -124,6 +125,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
         self.instance = Instance()
         self.player = self.instance.media_player_new()
         self._clip_lock = Lock()
+        self._delta_task: Task | None = None
         get_event_loop().create_task(self.play_queue())
 
     async def add(self, element: AudioQueueElement):
@@ -184,7 +186,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
         """Play a short audio file on its own player, independently of the song queue.
         """
         async with self._clip_lock:
-            if is_quiet_hours():
+            if is_quiet_hours() or self.delta_active:
                 return False
 
             instance: Instance = Instance()
@@ -201,7 +203,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
 
             try:
                 while player.get_state() not in (VLCState.Ended, VLCState.Stopped, VLCState.Error) \
-                        and not is_quiet_hours():
+                        and not is_quiet_hours() and not self.delta_active:
                     await sleep(Settings.async_sleep_refresh_rate)
             finally:
                 if player.get_state() not in (VLCState.Ended, VLCState.Stopped):
@@ -237,6 +239,11 @@ class AudioQueue(Iterable[AudioQueueElement]):
                     continue
 
                 while not element.skipped:
+                    while self.delta_active and not element.skipped:
+                        await sleep(Settings.async_sleep_refresh_rate)
+                    if element.skipped:
+                        break
+
                     media: Media = self.instance.media_new_path(path)
                     self.player.set_media(media)
 
@@ -296,7 +303,64 @@ class AudioQueue(Iterable[AudioQueueElement]):
         self.player.set_pause(True)
 
     async def resume(self) -> None:
+        if self.delta_active:
+            return  # The song queue stays frozen until /epsilon
         self.player.set_pause(False)
+
+    @property
+    def delta_active(self) -> bool:
+        return self._delta_task is not None and not self._delta_task.done()
+
+    def _resume_main_player(self, was_playing: bool) -> None:
+        if was_playing and self.player.get_state() == VLCState.Paused:
+            self.player.set_pause(False)
+
+    async def start_delta(self, path: PathLike | str) -> bool:
+        """Freeze the song queue and loop one song in front of everything (see Settings.delta_duration_seconds).
+
+        Returns False if /delta is already running or it is quiet hours.
+        """
+        if self.delta_active or is_quiet_hours():
+            return False
+        was_playing: bool = self.player.get_state() in (VLCState.Playing, VLCState.Opening, VLCState.Buffering)
+        if was_playing:
+            self.player.set_pause(True)  # Stop the music immediately
+        self._delta_task = create_task(self._run_delta(path, was_playing))
+        return True
+
+    async def end_delta(self) -> bool:
+        """Stop /delta and let the song queue carry on where it was. Returns False if /delta was not running."""
+        task: Task | None = self._delta_task
+        if task is None or task.done():
+            return False
+        task.cancel()
+        await wait({task})
+        return True
+
+    async def _run_delta(self, path: PathLike, resume_main_afterwards: bool) -> None:
+        instance: Instance = Instance()
+        player: MediaPlayer = instance.media_player_new()
+        deadline: float = monotonic() + Settings.delta_duration_seconds
+        try:
+            player.set_media(instance.media_new_path(str(path)))
+            player.set_rate(1)
+            player.audio_set_volume(self.player.audio_get_volume())
+            player.play()
+            while monotonic() < deadline and not is_quiet_hours():
+                state: VLCState = player.get_state()
+                if state == VLCState.Error:
+                    print("Caught VLC error during /delta", file=stderr)
+                    break
+                if state in (VLCState.Ended, VLCState.Stopped):
+                    player.stop()
+                    player.play()  # Loop
+                player.audio_set_volume(self.player.audio_get_volume())  # Follow /volume
+                await sleep(Settings.async_sleep_refresh_rate)
+        finally:
+            player.stop()
+            player.release()
+            instance.release()
+            self._resume_main_player(resume_main_afterwards)
 
     async def set_digital_volume(self, volume: float) -> bool:
         absolute_volume: float = volume * Settings.hundred_percent_volume_value
