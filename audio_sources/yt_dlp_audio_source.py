@@ -56,6 +56,8 @@ class YtDLPAudioSource(AudioSource):
 
         ydl_opts = {
             "noplaylist": True,  # For a video link that also names a playlist, take only the video
+            # Clients that use PO tokens (from the bgutil provider); the default clients get "Sign in to confirm you're not a bot"
+            "extractor_args": {"youtube": {"player_client": ["mweb", "web"]}},
             # "extract_flat": "in_playlist",
             # "noprogress": True
         }
@@ -97,6 +99,7 @@ class YtDLPAudioSource(AudioSource):
             "format": "m4a/bestaudio/best",
             "outtmpl": str(resource.path / "%(uploader)s_%(title)s.%(ext)s"),
             "noplaylist": True,
+            "extractor_args": {"youtube": {"player_client": ["mweb", "web"]}},
             # ℹ️ See help(yt_dlp.postprocessor) for a list of available Postprocessors and their arguments
             "postprocessors": [{  # Extract audio using ffmpeg
                 "key": "FFmpegExtractAudio",
