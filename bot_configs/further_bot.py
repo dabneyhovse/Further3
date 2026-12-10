@@ -242,7 +242,14 @@ async def parse_query(context: UpdateHandlerContext, query_message_id: int) -> \
     audio_source: AudioSource
 
     if query_audio is None:
-        audio_source = YtDLPAudioSource(yt_dlp_audio_source.Query.from_query_text(query_text))
+        try:
+            audio_source = YtDLPAudioSource(yt_dlp_audio_source.Query.from_query_text(query_text))
+        except YtDLPAudioSource.NothingFound:
+            await context.send_message(
+                "Couldn't find anything for that search",
+                parse_mode=ParseMode.HTML,
+                reply_to_message_id=query_message_id)
+            return None
     else:
         audio_source = TelegramAudioSource(query_audio)
 

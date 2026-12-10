@@ -47,11 +47,15 @@ class YtDLPAudioSource(AudioSource):
     class YTDLException(Exception):
         pass
 
+    class NothingFound(Exception):
+        pass
+
     def __init__(self, query: Query):
         self.output_path = Future()
         self._cancelled = Event()
 
         ydl_opts = {
+            "noplaylist": True,  # For a video link that also names a playlist, take only the video
             # "extract_flat": "in_playlist",
             # "noprogress": True
         }
@@ -61,8 +65,12 @@ class YtDLPAudioSource(AudioSource):
                 case Query.URL(url):
                     self.metadata = ydl.extract_info(url, download=False)
                 case Query.YTSearch(search_query):
-                    # TODO: Complain if nothing is found (extract_info()["entries"] is empty)
-                    self.metadata = ydl.extract_info(f"ytsearch:{search_query}", download=False)["entries"][0]
+                    # Results can include channels and playlists; process=False lists them without opening them
+                    results = ydl.extract_info(f"ytsearch5:{search_query}", download=False, process=False)["entries"]
+                    video_url = next((r["url"] for r in results if "/watch?v=" in r["url"]), None)
+                    if video_url is None:
+                        raise YtDLPAudioSource.NothingFound(search_query)
+                    self.metadata = ydl.extract_info(video_url, download=False)
 
     def cancel(self) -> None:
         # Cancelling the asyncio task does not stop the download thread, so ask it to stop itself
@@ -88,7 +96,7 @@ class YtDLPAudioSource(AudioSource):
         ydl_opts = {
             "format": "m4a/bestaudio/best",
             "outtmpl": str(resource.path / "%(uploader)s_%(title)s.%(ext)s"),
-            # "noplaylist": True,
+            "noplaylist": True,
             # ℹ️ See help(yt_dlp.postprocessor) for a list of available Postprocessors and their arguments
             "postprocessors": [{  # Extract audio using ffmpeg
                 "key": "FFmpegExtractAudio",
