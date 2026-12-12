@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from asyncio import to_thread, Future
 from datetime import timedelta
 from pathlib import Path
@@ -26,16 +25,7 @@ class Query(metaclass=GADT):
 
     @staticmethod
     def from_query_text(query_text: str) -> Query:
-        if not validators.url(query_text):
-            return Query.YTSearch(query_text)
-        elif any(re.fullmatch(pattern, query_text) for pattern in [
-            r"https://youtube.com/playlist\?list=.*"
-            r"https://music.youtube.com/playlist\?list=.*",
-            r"https://www.youtube.com/watch\?v=\w+\&list\=\w+"
-        ]):
-            raise NotImplementedError("Playlists WIP")
-        else:
-            return Query.URL(query_text)
+        return Query.URL(query_text) if validators.url(query_text) else Query.YTSearch(query_text)
 
 
 class YtDLPAudioSource(AudioSource):
@@ -50,29 +40,49 @@ class YtDLPAudioSource(AudioSource):
     class NothingFound(Exception):
         pass
 
-    def __init__(self, query: Query):
+    def __init__(self, metadata: dict[str, Any]):
         self.output_path = Future()
         self._cancelled = Event()
+        self.metadata = metadata
 
+    @staticmethod
+    async def from_query(query: Query) -> list[YtDLPAudioSource]:
+        """One source for a video; one per video for a playlist or channel (which a search can also turn up)"""
+        return [YtDLPAudioSource(metadata) for metadata in await to_thread(YtDLPAudioSource._look_up, query)]
+
+    @staticmethod
+    def _look_up(query: Query) -> list[dict[str, Any]]:
         ydl_opts = {
-            "noplaylist": True,  # For a video link that also names a playlist, take only the video
+            "extract_flat": "in_playlist",  # List the videos in a playlist without opening each one
             # Clients that use PO tokens (from the bgutil provider); the default clients get "Sign in to confirm you're not a bot"
             "extractor_args": {"youtube": {"player_client": ["mweb", "web"]}},
-            # "extract_flat": "in_playlist",
-            # "noprogress": True
         }
 
         with YoutubeDL(ydl_opts) as ydl:
             match query:
                 case Query.URL(url):
-                    self.metadata = ydl.extract_info(url, download=False)
+                    info = ydl.extract_info(url, download=False)
                 case Query.YTSearch(search_query):
-                    # Results can include channels and playlists; process=False lists them without opening them
-                    results = ydl.extract_info(f"ytsearch5:{search_query}", download=False, process=False)["entries"]
-                    video_url = next((r["url"] for r in results if "/watch?v=" in r["url"]), None)
-                    if video_url is None:
-                        raise YtDLPAudioSource.NothingFound(search_query)
-                    self.metadata = ydl.extract_info(video_url, download=False)
+                    info = ydl.extract_info(f"ytsearch:{search_query}", download=False)
+            videos = YtDLPAudioSource._videos_in(ydl, info)
+            if not videos:
+                raise YtDLPAudioSource.NothingFound()
+            if len(videos) == 1 and videos[0].get("_type") == "url":
+                videos = [ydl.extract_info(videos[0]["url"], download=False)]  # Full details for a lone video
+        return videos
+
+    @staticmethod
+    def _videos_in(ydl: YoutubeDL, info: dict[str, Any], uploader: str | None = None) -> list[dict[str, Any]]:
+        """The videos in an extract_info result, looking inside playlists, channels and their tabs"""
+        if "entries" in info:
+            return [
+                video for entry in info["entries"] or [] if entry
+                for video in YtDLPAudioSource._videos_in(ydl, entry, info.get("uploader") or uploader)
+            ]
+        if info.get("_type") == "url" and info.get("ie_key") != "Youtube":  # E.g. a channel found by a search
+            return YtDLPAudioSource._videos_in(ydl, ydl.extract_info(info["url"], download=False), uploader)
+        info["uploader"] = info.get("uploader") or uploader
+        return [info]
 
     def cancel(self) -> None:
         # Cancelling the asyncio task does not stop the download thread, so ask it to stop itself
@@ -155,11 +165,12 @@ class YtDLPAudioSource(AudioSource):
             author: str = self.metadata.get(author_type, "")
             if author:
                 return author_type, author
+        return "uploader", "Unknown"
 
     @property
     def duration(self) -> Duration:
-        return Duration.from_timedelta(timedelta(seconds=self.metadata["duration"]))
+        return Duration.from_timedelta(timedelta(seconds=self.metadata.get("duration") or 0))
 
     @property
     def url(self) -> str:
-        return self.metadata["webpage_url"] if "webpage_url" in self.metadata else "https://www.youtube.com/watch?v=dQw4w9WgXcQ"  # TODO
+        return self.metadata.get("webpage_url") or self.metadata.get("url") or "https://www.youtube.com/watch?v=dQw4w9WgXcQ"  # TODO

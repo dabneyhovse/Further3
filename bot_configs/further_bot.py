@@ -9,16 +9,18 @@ from sys import stderr
 from tempfile import TemporaryDirectory
 from typing import cast
 
-from telegram import User, Message, CallbackQuery, ChatPermissions, Audio, Update
+from telegram import User, Message, CallbackQuery, ChatPermissions, Audio, Update, InlineKeyboardButton, \
+    InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.ext import filters, ApplicationHandlerStop, ContextTypes
+from yt_dlp.utils import DownloadError
 
 import debugging
 import opinions
 import tts
 from audio_processing import AudioProcessingSettings
 from audio_queue import AudioQueue, AudioQueueElement
-from audio_sources import AudioSource, yt_dlp_audio_source
+from audio_sources import AudioSource, yt_dlp_audio_source, describe_error
 from audio_sources.telegram_file_audio_source import TelegramAudioSource
 from audio_sources.yt_dlp_audio_source import YtDLPAudioSource
 from bot_communication import UpwardsCommunication
@@ -161,7 +163,7 @@ async def parse_float(s: str, context: UpdateHandlerContext, query_message_id: i
 
 
 async def parse_query(context: UpdateHandlerContext, query_message_id: int) -> \
-        tuple[AudioSource, AudioProcessingSettings] | None:
+        tuple[list[AudioSource], AudioProcessingSettings] | None:
     postprocessing: AudioProcessingSettings = AudioProcessingSettings()
 
     query_text: str = ""
@@ -239,30 +241,37 @@ async def parse_query(context: UpdateHandlerContext, query_message_id: int) -> \
     query_message: Message = context.message
     query_audio: Audio | None = query_message.audio
 
-    audio_source: AudioSource
+    audio_sources: list[AudioSource]
 
     if query_audio is None:
         try:
-            audio_source = YtDLPAudioSource(yt_dlp_audio_source.Query.from_query_text(query_text))
+            audio_sources = await YtDLPAudioSource.from_query(yt_dlp_audio_source.Query.from_query_text(query_text))
         except YtDLPAudioSource.NothingFound:
             await context.send_message(
                 "Couldn't find anything for that search",
                 parse_mode=ParseMode.HTML,
                 reply_to_message_id=query_message_id)
             return None
+        except DownloadError as e:
+            await context.send_message(
+                f"Couldn't look that up: {describe_error(e)}",
+                parse_mode=ParseMode.HTML,
+                reply_to_message_id=query_message_id)
+            return None
     else:
-        audio_source = TelegramAudioSource(query_audio)
+        audio_sources = [TelegramAudioSource(query_audio)]
 
-    return audio_source, postprocessing
+    return audio_sources, postprocessing
 
 
 async def queue_video(context: UpdateHandlerContext, audio_source: AudioSource, user: User, query_message_id: int,
-                      postprocessing: AudioProcessingSettings):
+                      postprocessing: AudioProcessingSettings, chat_id: int | None = None):
     # TODO: Make audio_source a future so that the bot replies immediately/
     message: Message = await context.send_message(str(
         format_add_video_status(audio_source, user, postprocessing, "Searching")),
         parse_mode=ParseMode.HTML,
-        reply_to_message_id=query_message_id
+        reply_to_message_id=query_message_id,
+        chat_id=chat_id
     )
     download_resource = bot_config.resource_handler.claim()
 
@@ -298,6 +307,10 @@ async def queue_video(context: UpdateHandlerContext, audio_source: AudioSource, 
 #     )
 
 
+# Multi-song queue requests waiting for a Yes / No, by the id of the message that asked for them
+pending_queue_requests: dict[int, tuple[list[AudioSource], AudioProcessingSettings, User]] = {}
+
+
 async def enqueue_impl(context: UpdateHandlerContext):
     user: User = context.update.effective_user
     query_message_id: int = context.message.message_id
@@ -307,17 +320,21 @@ async def enqueue_impl(context: UpdateHandlerContext):
     if parsed_query is None:
         return
 
-    audio_source, postprocessing = parsed_query
+    audio_sources, postprocessing = parsed_query
 
-    if audio_source is not None:
-        await opinions.be_opinionated(audio_source.title, context)
-        await queue_video(context, audio_source, user, query_message_id, postprocessing)
-    else:
+    if len(audio_sources) > 1:
+        pending_queue_requests[query_message_id] = (audio_sources, postprocessing, user)
         await context.send_message(
-            "Couldn't find video or playlist",
+            f"You are about to queue {len(audio_sources)} songs. Are you sure you want to do this?",
             parse_mode=ParseMode.HTML,
-            reply_to_message_id=query_message_id)
-        return
+            reply_to_message_id=query_message_id,
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Yes", callback_data=("confirm_queue", query_message_id, True)),
+                InlineKeyboardButton("No", callback_data=("confirm_queue", query_message_id, False))
+            ]]))
+    else:
+        await opinions.be_opinionated(audio_sources[0].title, context)
+        await queue_video(context, audio_sources[0], user, query_message_id, postprocessing)
 
 
 @bot_config.add_command_handler(
@@ -455,12 +472,43 @@ async def epsilon(context: UpdateHandlerContext):
 @bot_config.add_callback_query_handler(...)
 async def callback_query_handler(context: UpdateHandlerContext):
     query: CallbackQuery = context.update.callback_query
-    await query.answer()
-    button_name, skippable_element_index = cast(tuple[str, int], query.data)
-    if button_name != "skip_button":
+    button_name, *button_args = cast(tuple, query.data)
+    match button_name:
+        case "skip_button":
+            await query.answer()
+            user: User = context.update.effective_user
+            await context.run_data.queue.skip_specific(user.name, button_args[0])
+        case "confirm_queue":
+            await answer_queue_confirmation(context, query, *button_args)
+        case _:
+            await query.answer()
+
+
+async def answer_queue_confirmation(context: UpdateHandlerContext, query: CallbackQuery, request_id: int,
+                                    confirmed: bool):
+    request = pending_queue_requests.get(request_id)
+    if request is None:
+        await query.answer("This question has expired. Ask again.", show_alert=True)
         return
-    user: User = context.update.effective_user
-    await context.run_data.queue.skip_specific(user.name, skippable_element_index)
+    audio_sources, postprocessing, user = request
+    if context.update.effective_user.id != user.id:
+        await query.answer(f"Only {user.name} can answer this", show_alert=True)
+        return
+    del pending_queue_requests[request_id]
+    await query.answer()
+
+    if not confirmed:
+        await query.edit_message_text("Cancelled")
+        return
+    await query.edit_message_text(f"Queuing {len(audio_sources)} songs")
+
+    async def queue_all() -> None:
+        for audio_source in audio_sources:
+            await queue_video(context, audio_source, user, request_id, postprocessing,
+                              chat_id=query.message.chat_id)
+
+    # In the background: this many messages take a while, and the bot should keep answering meanwhile
+    context.application.create_task(queue_all())
 
 
 @bot_config.add_command_handler(

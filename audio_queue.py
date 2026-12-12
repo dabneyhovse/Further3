@@ -13,7 +13,7 @@ from vlc import State as VLCState
 
 from async_queue import AsyncQueue
 from audio_processing import AudioProcessingSettings, process_audio, VLCModificationSettings
-from audio_sources import AudioSource
+from audio_sources import AudioSource, describe_error
 from duration import Duration
 from message_edit_status_callback import MessageEditStatusCallback
 from quiet_hours import is_quiet_hours
@@ -65,6 +65,7 @@ class AudioQueueElement:
             raise
         except Exception as e:
             self.path.set_exception(e)
+            await self.set_message(f"An error occured during download: {describe_error(e)}", skippable=False)
 
     async def skip(self, username: str) -> bool:
         if self.skipped or self.freed:
@@ -232,7 +233,7 @@ class AudioQueue(Iterable[AudioQueueElement]):
                     self.current.skipped = True
                     self.current.active = False
                     self.current.resource.close()
-                    await self.current.set_message(f"An error occured during download", skippable=False)
+                    await self.current.set_message(f"An error occured during download: {describe_error(e)}", skippable=False)
                     print("Caught exception during audio download")
                     traceback.print_exception(type(e), e, e.__traceback__, file=stderr)
                     continue
