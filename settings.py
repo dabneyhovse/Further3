@@ -44,6 +44,12 @@ class Settings:
     tts_detect_language: bool = True  # Pick the voice from the text's language, unless /tts {code} says otherwise
     tts_detection_confidence: float = 0.5  # Below this (0 to 1) the text is read with tts_voice
 
+    # /kokoro (natural voice; files from the kokoro-onnx releases, see install.sh)
+    kokoro_model_path: str = "models/kokoro-v1.0.onnx"
+    kokoro_voices_path: str = "models/voices-v1.0.bin"
+    kokoro_speed: float = 1.0  # 0.5 to 2
+    kokoro_timeout: float = 120  # The first use also loads the model
+
     # /delta
     delta_path: str | None = "audio_files/delta.mp3"
     delta_duration_seconds: float = 36000  # 10 hours

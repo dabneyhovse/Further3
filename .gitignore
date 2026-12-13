@@ -4,6 +4,7 @@ sensitive/*
 .pytype
 
 store/*
+models/*
 downloads/*
 
 *.py[cod]

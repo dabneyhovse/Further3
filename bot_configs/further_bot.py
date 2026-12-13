@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from sys import stderr
 from tempfile import TemporaryDirectory
-from typing import cast
+from typing import cast, Callable, Awaitable
 
 from telegram import User, Message, CallbackQuery, ChatPermissions, Audio, Update, InlineKeyboardButton, \
     InlineKeyboardMarkup
@@ -388,19 +388,53 @@ async def speak(context: UpdateHandlerContext):
     Usage: <code>/tts text to say</code>
     The language is detected automatically. To choose one yourself, start with its code in braces:
     <code>/tts {fr} Bonjour tout le monde</code> (<code>{en-gb+f3}</code> picks a variant).
-    See /tts_languages for the codes.
+    See /tts_languages for the codes. For a natural voice, see /kokoro.
     """
+    async def synthesize(text: str, clip: Path, voice: str | None) -> None:
+        await tts.synthesize(text, clip, voice or await tts.detect_voice(text))
+
+    await speak_aloud(context, tts.check_voice, synthesize, "Unknown language. See /tts_languages for the codes.")
+
+
+@bot_config.add_command_handler(
+    ["kokoro"],
+    filters=~filters.UpdateType.EDITED_MESSAGE,
+    has_args=True,
+    permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+)
+async def kokoro(context: UpdateHandlerContext):
+    """Speak the given text aloud in a natural voice
+    Usage: <code>/kokoro text to say</code>
+    The language is detected automatically. To choose one yourself, start with its code in braces:
+    <code>/kokoro {fr} Bonjour tout le monde</code>
+    Languages: en, en-gb, ja, zh, es, fr, hi, it, pt. For others, see /tts.
+    """
+    async def check_language(language: str) -> str:
+        return tts.check_kokoro_language(language)
+
+    await speak_aloud(
+        context, check_language, tts.synthesize_kokoro,
+        "Kokoro can't speak that language. It knows: " + ", ".join(tts.KOKORO_VOICES) + ". For others, try /tts.")
+
+
+async def speak_aloud(context: UpdateHandlerContext,
+                      check_language: Callable[[str], Awaitable[str]],
+                      synthesize: Callable[[str, Path, str | None], Awaitable[None]],
+                      unknown_language_message: str):
+    """Speak the command's text. A leading ``{code}`` picks the language; ``check_language`` validates it, and
+    ``synthesize(text, wav_path, language_or_None)`` makes the audio."""
     query_message: Message = context.message
     text: str = " ".join(context.args).strip()
 
-    voice: str | None = None
+    async def say_unknown_language() -> None:
+        await context.send_message(unknown_language_message, reply_to_message_id=query_message.message_id)
+
+    language: str | None = None
     if language_match := re.fullmatch(r"\{([^{}\s]+)}\s*(.*)", text, re.DOTALL):
         try:
-            voice = await tts.check_voice(language_match.group(1))
+            language = await check_language(language_match.group(1))
         except tts.UnknownVoiceError:
-            await context.send_message(
-                "Unknown language. See /tts_languages for the codes.",
-                reply_to_message_id=query_message.message_id)
+            await say_unknown_language()
             return
         except tts.TTSError as e:
             print(f"TTS failed: {e}", file=stderr)
@@ -423,9 +457,11 @@ async def speak(context: UpdateHandlerContext):
     try:
         with TemporaryDirectory() as directory:
             clip: Path = Path(directory) / "speech.wav"
-            await tts.synthesize(text, clip, voice or await tts.detect_voice(text))
+            await synthesize(text, clip, language)
             await query_message.set_reaction("👍")
             await context.run_data.queue.play_clip(clip, bypass_quiet_hours=Settings.tts_ignores_quiet_hours)
+    except tts.UnknownVoiceError:  # The detected language isn't one the engine speaks
+        await say_unknown_language()
     except tts.TTSError as e:
         print(f"TTS failed: {e}", file=stderr)
         await query_message.set_reaction("🙉")

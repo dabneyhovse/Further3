@@ -3,6 +3,8 @@ import re
 from asyncio import create_subprocess_exec, wait_for, to_thread
 from asyncio.subprocess import DEVNULL, PIPE
 from pathlib import Path
+from sys import stderr
+from threading import Lock
 
 from settings import Settings
 
@@ -117,6 +119,7 @@ def _to_kana(text: str) -> str:
             from pykakasi import kakasi
             _kana_converter = kakasi()
     except ImportError:  # pykakasi isn't installed: leave the kanji for espeak-ng to skip
+        print("TTS: pykakasi is not installed, so kanji can't be read (pip install pykakasi)", file=stderr)
         return text
     return " ".join(word["hira"] for word in _kana_converter.convert(text))
 
@@ -134,3 +137,71 @@ async def synthesize(text: str, output_path: Path, voice: str | None = None) -> 
     )
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise TTSError("espeak-ng produced no audio")
+
+
+# Kokoro, a natural-sounding neural voice: language code -> (language for the phonemes, voice)
+KOKORO_VOICES: dict[str, tuple[str, str]] = {
+    "en": ("en-us", "af_heart"), "en-us": ("en-us", "af_heart"), "en-gb": ("en-gb", "bf_emma"),
+    "ja": ("ja", "jf_alpha"), "zh": ("cmn", "zf_xiaobei"), "cmn": ("cmn", "zf_xiaobei"),
+    "es": ("es", "ef_dora"), "fr": ("fr-fr", "ff_siwis"), "hi": ("hi", "hf_alpha"),
+    "it": ("it", "if_sara"), "pt": ("pt-br", "pf_dora"), "pt-br": ("pt-br", "pf_dora"),
+}
+
+_kokoro = None  # Loaded on first use: the model is large
+_kokoro_lock = Lock()
+
+
+def _load_kokoro():
+    global _kokoro
+    with _kokoro_lock:
+        if _kokoro is None:
+            try:
+                from kokoro_onnx import Kokoro
+            except ImportError as e:
+                raise TTSError("kokoro-onnx isn't installed (pip install kokoro-onnx soundfile)") from e
+            for path in (Path(Settings.kokoro_model_path), Path(Settings.kokoro_voices_path)):
+                if not path.is_file():
+                    raise TTSError(f"Kokoro file not found: {path}")
+            _kokoro = Kokoro(Settings.kokoro_model_path, Settings.kokoro_voices_path)
+        return _kokoro
+
+
+def check_kokoro_language(language: str) -> str:
+    """Return ``language`` (lower case) if Kokoro speaks it. Raises UnknownVoiceError if not."""
+    language = language.lower()
+    if language not in KOKORO_VOICES:
+        raise UnknownVoiceError(language)
+    return language
+
+
+def _synthesize_kokoro(text: str, output_path: Path, language: str) -> None:
+    try:
+        import soundfile
+    except ImportError as e:
+        raise TTSError("soundfile isn't installed (pip install kokoro-onnx soundfile)") from e
+    phoneme_language, voice = KOKORO_VOICES[language]
+    if phoneme_language == "ja":
+        text = _to_kana(text)
+    samples, sample_rate = _load_kokoro().create(text, voice=voice, speed=Settings.kokoro_speed, lang=phoneme_language)
+    soundfile.write(output_path, samples, sample_rate)
+
+
+async def synthesize_kokoro(text: str, output_path: Path, language: str | None = None) -> None:
+    """Write ``text`` spoken aloud, in a natural voice, to a WAV file. ``language`` is a key of KOKORO_VOICES; if it's
+    None, the text's language is detected (English when unsure). Raises TTSError on any failure."""
+    if language is None:
+        detected = None
+        if Settings.tts_detect_language:
+            detected = "ja" if re.search(r"[\u3040-\u30ff]", text) else await to_thread(_detect_language, text)
+        language = detected or "en"
+    language = check_kokoro_language(language)
+    try:
+        await wait_for(to_thread(_synthesize_kokoro, text, output_path, language), timeout=Settings.kokoro_timeout)
+    except TimeoutError:
+        raise TTSError(f"Kokoro took longer than {Settings.kokoro_timeout}s") from None
+    except TTSError:
+        raise
+    except Exception as e:  # The model or its libraries failed
+        raise TTSError(f"Kokoro failed: {e}") from e
+    if not output_path.is_file() or output_path.stat().st_size == 0:
+        raise TTSError("Kokoro produced no audio")
