@@ -388,12 +388,12 @@ async def speak(context: UpdateHandlerContext):
     Usage: <code>/tts text to say</code>
     The language is detected automatically. To choose one yourself, start with its code in braces:
     <code>/tts {fr} Bonjour tout le monde</code> (<code>{en-gb+f3}</code> picks a variant).
-    See /tts_languages for the codes. For a natural voice, see /kokoro.
+    See /tts_languages (in a DM) for the codes. For a natural voice, see /kokoro.
     """
     async def synthesize(text: str, clip: Path, voice: str | None) -> None:
         await tts.synthesize(text, clip, voice or await tts.detect_voice(text))
 
-    await speak_aloud(context, tts.check_voice, synthesize, "Unknown language. See /tts_languages for the codes.")
+    await speak_aloud(context, tts.check_voice, synthesize, "Unknown language. DM me /tts_languages for the codes.")
 
 
 @bot_config.add_command_handler(
@@ -471,7 +471,7 @@ async def speak_aloud(context: UpdateHandlerContext,
     ["tts_languages"],
     filters=~filters.UpdateType.EDITED_MESSAGE,
     has_args=False,
-    permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+    permissions=UserSelector.ChatTypeIsIn(ChatTypeFlag.DM)
 )
 async def tts_languages(context: UpdateHandlerContext):
     """List the language codes that /tts understands"""

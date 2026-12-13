@@ -40,28 +40,22 @@ async def _run_espeak(*arguments: str) -> tuple[bytes, bytes]:
 
 
 def parse_voices(espeak_output: str) -> dict[str, str]:
-    """Language code -> name, from the table printed by ``espeak-ng --voices``. Short codes such as ``fr`` (listed
-    in the last column as, e.g., ``(fr 5)``) are included too.
-
-    Columns: Pty, Language, Age/Gender, VoiceName, File, Other Languages
-    """
     voices: dict[str, str] = {}
     aliases: dict[str, str] = {}
-    for line in espeak_output.splitlines()[1:]:  # The first line is the header
+    for line in espeak_output.splitlines()[1:]: 
         columns = line.split()
         if len(columns) >= 4:
             name = columns[3].replace("_", " ")
             voices[columns[1].lower()] = name
             for alias in re.findall(r"\(([^\s()]+)\s+\d+\)", line):
                 aliases.setdefault(alias.lower(), name)
-    return {**aliases, **voices}  # A full code beats an alias with the same spelling
+    return {**aliases, **voices}
 
 
 _voices: dict[str, str] | None = None
 
 
 async def list_voices() -> dict[str, str]:
-    """Every language espeak-ng can speak, as language code -> name"""
     global _voices
     if _voices is None:
         stdout, _ = await _run_espeak("--voices")
@@ -70,8 +64,6 @@ async def list_voices() -> dict[str, str]:
 
 
 async def check_voice(voice: str) -> str:
-    """Return ``voice`` (a language code, optionally with a variant such as ``fr`` or ``en-gb+f3``) if espeak-ng has
-    it. Raises UnknownVoiceError if not."""
     voice = voice.lower()
     if not re.fullmatch(r"[a-z0-9-]+(\+[a-z0-9]+)?", voice) or voice.split("+")[0] not in await list_voices():
         raise UnknownVoiceError(voice)
@@ -83,8 +75,6 @@ _language_identifier = None  # Loaded on first use, as it takes a moment
 
 def _detect_language(text: str) -> str | None:
     global _language_identifier
-    # Chinese and Japanese are told apart by their characters: the detector takes short Chinese for Cantonese etc.,
-    # and kanji-heavy Japanese for Chinese. Kana only occur in Japanese.
     if re.search(r"[\u3040-\u30ff]", text):
         return "ja"
     if 2 * len(re.findall(r"[\u3400-\u9fff]", text)) > sum(character.isalpha() for character in text):
@@ -100,8 +90,6 @@ def _detect_language(text: str) -> str | None:
 
 
 async def detect_voice(text: str) -> str | None:
-    """The voice for the language ``text`` is written in, or None to use the default voice: when the language is the
-    default's, unclear (short texts often are), or not one espeak-ng speaks."""
     if not Settings.tts_detect_language:
         return None
     language = await to_thread(_detect_language, text)
@@ -113,17 +101,15 @@ async def detect_voice(text: str) -> str | None:
         return None
 
 
-_kana_converter = None  # Loaded on first use
-
+_kana_converter = None
 
 def _to_kana(text: str) -> str:
-    """Japanese text with the kanji replaced by their readings in hiragana, since espeak-ng can't read kanji"""
     global _kana_converter
     try:
         if _kana_converter is None:
             from pykakasi import kakasi
             _kana_converter = kakasi()
-    except ImportError:  # pykakasi isn't installed: leave the kanji for espeak-ng to skip
+    except ImportError:
         print("TTS: pykakasi is not installed, so kanji can't be read (pip install pykakasi)", file=stderr)
         return text
     return " ".join(word["hira"] for word in _kana_converter.convert(text))
@@ -144,7 +130,6 @@ async def synthesize(text: str, output_path: Path, voice: str | None = None) -> 
         raise TTSError("espeak-ng produced no audio")
 
 
-# Kokoro, a natural-sounding neural voice: language code -> (language for the phonemes, voice)
 KOKORO_VOICES: dict[str, tuple[str, str]] = {
     "en": ("en-us", "af_heart"), "en-us": ("en-us", "af_heart"), "en-gb": ("en-gb", "bf_emma"),
     "ja": ("ja", "jf_alpha"), "zh": ("cmn", "zf_xiaobei"), "cmn": ("cmn", "zf_xiaobei"),
@@ -152,7 +137,7 @@ KOKORO_VOICES: dict[str, tuple[str, str]] = {
     "it": ("it", "if_sara"), "pt": ("pt-br", "pf_dora"), "pt-br": ("pt-br", "pf_dora"),
 }
 
-_kokoro = None  # Loaded on first use: the model is large
+_kokoro = None
 _kokoro_lock = Lock()
 
 
@@ -192,8 +177,6 @@ def _synthesize_kokoro(text: str, output_path: Path, language: str) -> None:
 
 
 async def synthesize_kokoro(text: str, output_path: Path, language: str | None = None) -> None:
-    """Write ``text`` spoken aloud, in a natural voice, to a WAV file. ``language`` is a key of KOKORO_VOICES; if it's
-    None, the text's language is detected (English when unsure). Raises TTSError on any failure."""
     if language is None:
         detected = None
         if Settings.tts_detect_language:
