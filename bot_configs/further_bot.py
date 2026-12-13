@@ -386,9 +386,27 @@ async def hampter(context: UpdateHandlerContext):
 async def speak(context: UpdateHandlerContext):
     """Speak the given text aloud in a robotic voice
     Usage: <code>/tts text to say</code>
+    The language is detected automatically. To choose one yourself, start with its code in braces:
+    <code>/tts {fr} Bonjour tout le monde</code> (<code>{en-gb+f3}</code> picks a variant).
+    See /tts_languages for the codes.
     """
     query_message: Message = context.message
     text: str = " ".join(context.args).strip()
+
+    voice: str | None = None
+    if language_match := re.fullmatch(r"\{([^{}\s]+)}\s*(.*)", text, re.DOTALL):
+        try:
+            voice = await tts.check_voice(language_match.group(1))
+        except tts.UnknownVoiceError:
+            await context.send_message(
+                "Unknown language. See /tts_languages for the codes.",
+                reply_to_message_id=query_message.message_id)
+            return
+        except tts.TTSError as e:
+            print(f"TTS failed: {e}", file=stderr)
+            await query_message.set_reaction("🙉")
+            return
+        text = language_match.group(2)
 
     if not text:
         await query_message.set_reaction(opinions.lol_emoji())
@@ -405,12 +423,33 @@ async def speak(context: UpdateHandlerContext):
     try:
         with TemporaryDirectory() as directory:
             clip: Path = Path(directory) / "speech.wav"
-            await tts.synthesize(text, clip)
+            await tts.synthesize(text, clip, voice or await tts.detect_voice(text))
             await query_message.set_reaction("👍")
             await context.run_data.queue.play_clip(clip, bypass_quiet_hours=Settings.tts_ignores_quiet_hours)
     except tts.TTSError as e:
         print(f"TTS failed: {e}", file=stderr)
         await query_message.set_reaction("🙉")
+
+
+@bot_config.add_command_handler(
+    ["tts_languages"],
+    filters=~filters.UpdateType.EDITED_MESSAGE,
+    has_args=False,
+    permissions=UserSelector.ChatIDIsIn([Settings.registered_primary_chat_id])
+)
+async def tts_languages(context: UpdateHandlerContext):
+    """List the language codes that /tts understands"""
+    try:
+        voices: dict[str, str] = await tts.list_voices()
+    except tts.TTSError as e:
+        print(f"TTS failed: {e}", file=stderr)
+        await context.message.set_reaction("🙉")
+        return
+    await context.send_message(
+        "Use one in braces, e.g. <code>/tts {fr} Bonjour</code>\n" +
+        "\n".join(f"<code>{code}</code> {name}" for code, name in sorted(voices.items())),
+        parse_mode=ParseMode.HTML,
+        reply_to_message_id=context.message.message_id)
 
 
 _EPSILON_COMMAND = re.compile(r"^/epsilon(@\w+)?(\s|$)", re.IGNORECASE)

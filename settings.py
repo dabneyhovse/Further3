@@ -41,6 +41,8 @@ class Settings:
     tts_max_characters: int = 1984
     tts_timeout: float = 30
     tts_ignores_quiet_hours: bool = True  # /tts may play during quiet hours
+    tts_detect_language: bool = True  # Pick the voice from the text's language, unless /tts {code} says otherwise
+    tts_detection_confidence: float = 0.5  # Below this (0 to 1) the text is read with tts_voice
 
     # /delta
     delta_path: str | None = "audio_files/delta.mp3"
