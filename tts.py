@@ -83,6 +83,12 @@ _language_identifier = None  # Loaded on first use, as it takes a moment
 
 def _detect_language(text: str) -> str | None:
     global _language_identifier
+    # Chinese and Japanese are told apart by their characters: the detector takes short Chinese for Cantonese etc.,
+    # and kanji-heavy Japanese for Chinese. Kana only occur in Japanese.
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if 2 * len(re.findall(r"[\u3400-\u9fff]", text)) > sum(character.isalpha() for character in text):
+        return "zh"  # Mostly Han characters. (Cantonese needs /tts {yue})
     try:
         if _language_identifier is None:
             from py3langid.langid import LanguageIdentifier, MODEL_DIR, MODEL_FILE
@@ -98,8 +104,7 @@ async def detect_voice(text: str) -> str | None:
     default's, unclear (short texts often are), or not one espeak-ng speaks."""
     if not Settings.tts_detect_language:
         return None
-    # Kana only occur in Japanese, whereas kanji-heavy Japanese looks like Chinese to the detector
-    language = "ja" if re.search(r"[\u3040-\u30ff]", text) else await to_thread(_detect_language, text)
+    language = await to_thread(_detect_language, text)
     if language is None or language == re.split(r"[-+]", Settings.tts_voice)[0].lower():
         return None
     try:
@@ -192,7 +197,7 @@ async def synthesize_kokoro(text: str, output_path: Path, language: str | None =
     if language is None:
         detected = None
         if Settings.tts_detect_language:
-            detected = "ja" if re.search(r"[\u3040-\u30ff]", text) else await to_thread(_detect_language, text)
+            detected = await to_thread(_detect_language, text)
         language = detected or "en"
     language = check_kokoro_language(language)
     try:
