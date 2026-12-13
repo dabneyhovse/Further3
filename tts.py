@@ -96,7 +96,8 @@ async def detect_voice(text: str) -> str | None:
     default's, unclear (short texts often are), or not one espeak-ng speaks."""
     if not Settings.tts_detect_language:
         return None
-    language = await to_thread(_detect_language, text)
+    # Kana only occur in Japanese, whereas kanji-heavy Japanese looks like Chinese to the detector
+    language = "ja" if re.search(r"[\u3040-\u30ff]", text) else await to_thread(_detect_language, text)
     if language is None or language == re.split(r"[-+]", Settings.tts_voice)[0].lower():
         return None
     try:
@@ -105,10 +106,28 @@ async def detect_voice(text: str) -> str | None:
         return None
 
 
+_kana_converter = None  # Loaded on first use
+
+
+def _to_kana(text: str) -> str:
+    """Japanese text with the kanji replaced by their readings in hiragana, since espeak-ng can't read kanji"""
+    global _kana_converter
+    try:
+        if _kana_converter is None:
+            from pykakasi import kakasi
+            _kana_converter = kakasi()
+    except ImportError:  # pykakasi isn't installed: leave the kanji for espeak-ng to skip
+        return text
+    return " ".join(word["hira"] for word in _kana_converter.convert(text))
+
+
 async def synthesize(text: str, output_path: Path, voice: str | None = None) -> None:
     """Write ``text`` spoken aloud to a WAV file. Raises TTSError on any failure."""
+    voice = voice or Settings.tts_voice
+    if re.split(r"[-+]", voice)[0].lower() == "ja":
+        text = await to_thread(_to_kana, text)
     await _run_espeak(
-        "-v", voice or Settings.tts_voice,
+        "-v", voice,
         "-s", str(Settings.tts_speed),
         "-w", str(output_path),
         "--", text,
