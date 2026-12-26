@@ -56,6 +56,7 @@ class YtDLPAudioSource(AudioSource):
             "extract_flat": "in_playlist",  # List the videos in a playlist without opening each one
             # Clients that use PO tokens (from the bgutil provider); the default clients get "Sign in to confirm you're not a bot"
             "extractor_args": {"youtube": {"player_client": ["mweb", "web"]}},
+            "cookiesfrombrowser": ("firefox",),
         }
 
         with YoutubeDL(ydl_opts) as ydl:
@@ -110,6 +111,7 @@ class YtDLPAudioSource(AudioSource):
             "outtmpl": str(resource.path / "%(uploader)s_%(title)s.%(ext)s"),
             "noplaylist": True,
             "extractor_args": {"youtube": {"player_client": ["mweb", "web"]}},
+            "cookiesfrombrowser": ("firefox",),
             # ℹ️ See help(yt_dlp.postprocessor) for a list of available Postprocessors and their arguments
             "postprocessors": [{  # Extract audio using ffmpeg
                 "key": "FFmpegExtractAudio",
