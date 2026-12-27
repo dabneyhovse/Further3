@@ -27,6 +27,7 @@ class Settings:
 
     # Waiting refresh rates
     async_sleep_refresh_rate: float = 0.25
+    download_lookahead: int = 1  # Songs to download ahead of the one playing; the rest wait their turn
 
     # Automated error recovery
     flood_control_buffer_time: float = 1

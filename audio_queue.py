@@ -132,8 +132,23 @@ class AudioQueue(Iterable[AudioQueueElement]):
 
     async def add(self, element: AudioQueueElement):
         await self.queue.append(element)
-        download_task = get_event_loop().create_task(element.download())
+        download_task = get_event_loop().create_task(self._download_when_due(element))
         element.download_task.set_result(download_task)
+
+    def _download_is_due(self, element: AudioQueueElement) -> bool:
+        """True once the element is playing, or among the next Settings.download_lookahead songs waiting to play."""
+        waiting: list[AudioQueueElement] = [e for e in self.queue if not e.skipped]
+        return element not in waiting or waiting.index(element) < Settings.download_lookahead
+
+    async def _download_when_due(self, element: AudioQueueElement) -> None:
+        try:
+            while not self._download_is_due(element):
+                await sleep(Settings.async_sleep_refresh_rate)
+        except CancelledError:
+            if not element.path.done():
+                element.path.set_result(None)
+            raise
+        await element.download()
 
     # TODO return this when there is a FileAudioSource
     # async def play_without_queue(self, element: AudioQueueElement) -> None:
